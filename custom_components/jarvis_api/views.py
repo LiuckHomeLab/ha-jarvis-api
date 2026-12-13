@@ -271,12 +271,16 @@ class WebhooksView(_BaseView):
 def _supervisor_client(hass: HomeAssistant) -> Any:
     """Client Supervisor o None se non disponibile (non HAOS/Supervised)."""
     try:
-        from homeassistant.components.hassio import (
-            get_supervisor_client,
-            is_hassio,
-        )
+        from homeassistant.components.hassio import get_supervisor_client
+        from homeassistant.helpers.hassio import is_hassio
     except ImportError:
-        return None
+        try:
+            from homeassistant.components.hassio import (
+                get_supervisor_client,
+                is_hassio,
+            )
+        except ImportError:
+            return None
     try:
         if not is_hassio(hass):
             return None
