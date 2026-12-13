@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Jarvis API",
+        "description": "Espone le categorie di Home Assistant (automation/script/scene/helpers) su endpoint REST autenticati, riservati agli amministratori."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "È consentita una sola istanza."
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "domain": "jarvis_api",
+  "name": "Jarvis API",
+  "codeowners": [
+    "@LiuckHomeLab"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "http"
+  ],
+  "documentation": "https://github.com/LiuckHomeLab/ha-jarvis-api",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/LiuckHomeLab/ha-jarvis-api/issues",
+  "version": "0.1.0"
+}
