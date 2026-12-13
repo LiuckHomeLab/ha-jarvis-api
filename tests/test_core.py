@@ -524,6 +524,262 @@ def test_validation_areas_floors():
     assert core.validate_optional_str(None, "icon") is None
 
 
+
+# ---------------------------------------------------------------------------
+# v0.2.0: add-on (Supervisor), token (auth), repairs (issue registry)
+# ---------------------------------------------------------------------------
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def expect_error_async(status, coro):
+    try:
+        run(coro)
+    except core.ApiError as err:
+        assert err.status == status, (err.status, err.message)
+        return err
+    raise AssertionError(f"ApiError {status} attesa")
+
+
+@dataclass
+class FakeAddon:
+    slug: str
+    name: str
+    version: str
+    version_latest: str
+    state: str
+    update_available: bool = False
+
+
+@dataclass
+class FakeAddonsList:
+    addons: list
+
+
+class FakeAddonsClient:
+    def __init__(self, fail=False):
+        self.calls = []
+        self.fail = fail
+
+    async def list_addons(self):
+        if self.fail:
+            raise RuntimeError("supervisor down")
+        return FakeAddonsList(
+            [
+                FakeAddon("core_mosquitto", "Mosquitto broker", "6.5.0", "6.5.0", "started"),
+                FakeAddon("a0d7b954_ssh", "Terminal & SSH", "9.0.0", "9.1.0", "stopped", True),
+            ]
+        )
+
+    async def start_addon(self, slug):
+        self.calls.append(("start", slug))
+
+    async def stop_addon(self, slug):
+        self.calls.append(("stop", slug))
+
+    async def restart_addon(self, slug):
+        self.calls.append(("restart", slug))
+
+    async def update_addon(self, slug):
+        self.calls.append(("update", slug))
+
+
+class FakeSupervisorClient:
+    def __init__(self, fail=False):
+        self.addons = FakeAddonsClient(fail=fail)
+
+
+def test_list_addons():
+    result = run(core.list_addons(FakeSupervisorClient()))
+    assert [a["slug"] for a in result["addons"]] == ["core_mosquitto", "a0d7b954_ssh"]
+    ssh = result["addons"][1]
+    assert ssh["update_available"] is True and ssh["state"] == "stopped"
+    assert ssh["version_latest"] == "9.1.0"
+
+
+def test_addons_no_supervisor_501():
+    expect_error_async(501, core.list_addons(None))
+    expect_error_async(501, core.addon_action(None, "start", {"slug": "x"}))
+
+
+def test_addon_actions():
+    client = FakeSupervisorClient()
+    for action in ("start", "stop", "restart", "update"):
+        result = run(core.addon_action(client, action, {"slug": "core_mosquitto"}))
+        assert result == {"slug": "core_mosquitto", "action": action, "ok": True}
+    assert client.addons.calls == [
+        ("start", "core_mosquitto"),
+        ("stop", "core_mosquitto"),
+        ("restart", "core_mosquitto"),
+        ("update", "core_mosquitto"),
+    ]
+    expect_error_async(400, core.addon_action(client, "start", {}))
+    expect_error_async(400, core.addon_action(client, "explode", {"slug": "x"}))
+
+
+def test_addons_supervisor_error_502():
+    expect_error_async(502, core.list_addons(FakeSupervisorClient(fail=True)))
+
+
+@dataclass
+class FakeRefreshToken:
+    id: str
+    user_id: str
+    client_id: str | None = None
+    client_name: str | None = None
+    created_at: datetime | None = None
+    last_used_at: datetime | None = None
+    access_token_expiration: timedelta = timedelta(days=3650)
+    token_type: str = "normal"
+    token: str = "SECRET-NEVER-EXPOSE"
+
+
+@dataclass
+class FakeAuthUser:
+    id: str
+    name: str
+    refresh_tokens: dict = field(default_factory=dict)
+
+
+class FakeAuth:
+    def __init__(self):
+        created = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        self.users = [
+            FakeAuthUser(
+                "user1",
+                "Luca",
+                {
+                    "tok1": FakeRefreshToken(
+                        "tok1", "user1", client_name="Jarvis",
+                        created_at=created,
+                        last_used_at=datetime(2026, 12, 13, tzinfo=timezone.utc),
+                        token_type="long_lived_access_token",
+                    ),
+                    "tok2": FakeRefreshToken(
+                        "tok2", "user1", client_id="https://example.com",
+                        created_at=created,
+                        access_token_expiration=timedelta(minutes=30),
+                    ),
+                },
+            )
+        ]
+
+    async def async_get_users(self):
+        return self.users
+
+    async def async_get_refresh_token(self, token_id):
+        for user in self.users:
+            if token_id in user.refresh_tokens:
+                return user.refresh_tokens[token_id]
+        return None
+
+    async def async_remove_refresh_token(self, token):
+        for user in self.users:
+            user.refresh_tokens.pop(token.id, None)
+
+
+def test_list_tokens_no_secrets():
+    result = run(core.list_tokens(FakeAuth()))
+    assert len(result["tokens"]) == 2
+    first = result["tokens"][0]
+    assert first["id"] == "tok1" and first["user_name"] == "Luca"
+    assert first["is_long_lived"] is True
+    assert first["created_at"].startswith("2026-12-01")
+    assert first["expire_at"].startswith("2036-")
+    assert result["tokens"][1]["is_long_lived"] is False
+    assert "SECRET" not in str(result)
+    assert all("token" not in t or t.get("token") is None for t in result["tokens"])
+
+
+def test_revoke_token():
+    auth = FakeAuth()
+    result = run(core.revoke_token(auth, {"token_id": "tok2"}, current_token_id="tok1"))
+    assert result == {"token_id": "tok2", "revoked": True}
+    assert "tok2" not in auth.users[0].refresh_tokens
+    expect_error_async(404, core.revoke_token(auth, {"token_id": "nope"}))
+    expect_error_async(400, core.revoke_token(auth, {}))
+
+
+def test_revoke_current_token_blocked():
+    auth = FakeAuth()
+    err = expect_error_async(
+        400, core.revoke_token(auth, {"token_id": "tok1"}, current_token_id="tok1")
+    )
+    assert err.message == "cannot_revoke_current_token"
+    assert "tok1" in auth.users[0].refresh_tokens
+
+
+@dataclass
+class FakeIssue:
+    domain: str
+    issue_id: str
+    severity: str = "warning"
+    is_fixable: bool = False
+    is_persistent: bool = True
+    created: datetime | None = None
+    translation_key: str = "some_issue"
+    dismissed_version: str | None = None
+
+
+class FakeIssueRegistry:
+    def __init__(self):
+        self.issues = {
+            ("hassio", "deprecated_token"): FakeIssue(
+                "hassio", "deprecated_token",
+                created=datetime(2026, 12, 10, tzinfo=timezone.utc),
+            ),
+            ("mqtt", "old_config"): FakeIssue(
+                "mqtt", "old_config", severity="error", is_fixable=True,
+                dismissed_version="2026.12.0",
+            ),
+        }
+
+    def async_ignore(self, domain, issue_id, ignore):
+        self.issues[(domain, issue_id)].dismissed_version = (
+            "2026.12.2" if ignore else None
+        )
+
+
+def test_list_repairs():
+    result = core.list_repairs(FakeIssueRegistry())
+    assert [(i["domain"], i["issue_id"]) for i in result["issues"]] == [
+        ("hassio", "deprecated_token"),
+        ("mqtt", "old_config"),
+    ]
+    assert result["issues"][0]["ignored"] is False
+    assert result["issues"][0]["created"].startswith("2026-12-10")
+    assert result["issues"][1]["ignored"] is True
+    assert result["issues"][1]["severity"] == "error"
+
+
+def test_ignore_repair():
+    registry = FakeIssueRegistry()
+    result = core.ignore_repair(
+        registry, registry.async_ignore,
+        {"domain": "hassio", "issue_id": "deprecated_token", "ignore": True},
+    )
+    assert result["ignored"] is True
+    assert registry.issues[("hassio", "deprecated_token")].dismissed_version
+    result = core.ignore_repair(
+        registry, registry.async_ignore,
+        {"domain": "mqtt", "issue_id": "old_config", "ignore": False},
+    )
+    assert result["ignored"] is False
+    expect_error(
+        404, core.ignore_repair, registry, registry.async_ignore,
+        {"domain": "x", "issue_id": "y", "ignore": True},
+    )
+    expect_error(
+        400, core.ignore_repair, registry, registry.async_ignore,
+        {"domain": "hassio", "issue_id": "deprecated_token", "ignore": "yes"},
+    )
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

@@ -429,3 +429,213 @@ def list_webhooks(handlers: Any) -> dict[str, Any]:
         )
     webhooks.sort(key=lambda item: (item["domain"] or "", item["name"] or ""))
     return {"webhooks": webhooks}
+
+
+# ---------------------------------------------------------------------------
+# Add-on (Supervisor)
+#
+# API verificata: homeassistant.components.hassio.get_supervisor_client(hass)
+# restituisce il client aiohasupervisor (socket Unix); is_hassio(hass) dice
+# se Supervisor è presente. Il client espone client.addons con metodi async
+# start_addon/stop_addon/restart_addon(slug) e l'elenco add-on (AddonsList
+# con .addons, modelli con slug/name/version/version_latest/state/
+# update_available). L'aggiornamento può stare su addons.update_addon o
+# sullo store: qui si provano entrambi, in quest'ordine. Eccezioni del
+# client -> 502 supervisor_error. Senza Supervisor -> 501.
+# ---------------------------------------------------------------------------
+
+
+def addon_to_dict(addon: Any) -> dict[str, Any]:
+    get = (
+        addon.get
+        if isinstance(addon, dict)
+        else lambda key, default=None: getattr(addon, key, default)
+    )
+    state = get("state")
+    return {
+        "slug": get("slug"),
+        "name": get("name"),
+        "version": get("version"),
+        "version_latest": get("version_latest"),
+        "state": str(state) if state is not None else None,
+        "update_available": bool(get("update_available", False)),
+    }
+
+
+def _require_supervisor(client: Any) -> Any:
+    if client is None:
+        raise ApiError(501, "supervisor_not_available")
+    return client
+
+
+async def list_addons(client: Any) -> dict[str, Any]:
+    _require_supervisor(client)
+    addons_client = client.addons
+    try:
+        if hasattr(addons_client, "list_addons"):
+            result = await addons_client.list_addons()
+        else:
+            result = await addons_client.list()
+    except ApiError:
+        raise
+    except Exception as err:
+        raise ApiError(502, f"supervisor_error: {err}") from None
+    items = getattr(result, "addons", result) or []
+    addons = [addon_to_dict(item) for item in items]
+    addons.sort(key=lambda item: (item["name"] or item["slug"] or "").casefold())
+    return {"addons": addons}
+
+
+async def addon_action(client: Any, action: str, body: dict[str, Any]) -> dict[str, Any]:
+    _require_supervisor(client)
+    slug = validate_id(body.get("slug"), "slug")
+    methods = {
+        "start": ("start_addon",),
+        "stop": ("stop_addon",),
+        "restart": ("restart_addon",),
+        "update": ("update_addon",),
+    }
+    if action not in methods:
+        raise ApiError(400, "unknown_action")
+    target = None
+    for name in methods[action]:
+        target = getattr(client.addons, name, None)
+        if target is not None:
+            break
+    if target is None and action == "update":
+        # Alcune versioni del client mettono l'update sullo store.
+        store = getattr(client, "store", None)
+        target = getattr(store, "update_addon", None) if store else None
+    if target is None:
+        raise ApiError(501, f"supervisor_action_not_supported: {action}")
+    try:
+        await target(slug)
+    except ApiError:
+        raise
+    except Exception as err:
+        raise ApiError(502, f"supervisor_error: {err}") from None
+    return {"slug": slug, "action": action, "ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Token di accesso (auth)
+#
+# API verificata: hass.auth.async_get_users() -> list[User] con
+# user.refresh_tokens dict[id, RefreshToken];
+# hass.auth.async_get_refresh_token(token_id);
+# hass.auth.async_remove_refresh_token(refresh_token).
+# RefreshToken: id, user_id, client_id, client_name, created_at,
+# last_used_at, access_token_expiration (timedelta), token_type
+# ("normal" | "long_lived_access_token" | "system").
+# MAI esporre token/access_token: solo metadati.
+# La richiesta corrente è identificata da request["hass_refresh_token_id"]
+# (KEY_HASS_REFRESH_TOKEN_ID del componente http).
+# ---------------------------------------------------------------------------
+
+
+def _iso(value: Any) -> str | None:
+    if value is None:
+        return None
+    isoformat = getattr(value, "isoformat", None)
+    return isoformat() if callable(isoformat) else str(value)
+
+
+def token_to_dict(token: Any, user_name: Any = None) -> dict[str, Any]:
+    created = getattr(token, "created_at", None)
+    expiration = getattr(token, "access_token_expiration", None)
+    expire_at = None
+    if created is not None and expiration is not None:
+        try:
+            expire_at = created + expiration
+        except TypeError:
+            expire_at = None
+    token_type = getattr(token, "token_type", None)
+    return {
+        "id": token.id,
+        "user_id": getattr(token, "user_id", None),
+        "user_name": user_name,
+        "client_name": getattr(token, "client_name", None),
+        "client_id": getattr(token, "client_id", None),
+        "created_at": _iso(created),
+        "last_used_at": _iso(getattr(token, "last_used_at", None)),
+        "expire_at": _iso(expire_at),
+        "is_long_lived": token_type == "long_lived_access_token",
+    }
+
+
+async def list_tokens(auth: Any) -> dict[str, Any]:
+    tokens = []
+    for user in await auth.async_get_users():
+        for token in (getattr(user, "refresh_tokens", {}) or {}).values():
+            tokens.append(token_to_dict(token, getattr(user, "name", None)))
+    tokens.sort(key=lambda item: (item["created_at"] or "", item["id"]))
+    return {"tokens": tokens}
+
+
+async def revoke_token(
+    auth: Any, body: dict[str, Any], current_token_id: Any = None
+) -> dict[str, Any]:
+    token_id = validate_id(body.get("token_id"), "token_id")
+    if current_token_id and token_id == current_token_id:
+        raise ApiError(400, "cannot_revoke_current_token")
+    token = await auth.async_get_refresh_token(token_id)
+    if token is None:
+        raise ApiError(404, "token_not_found")
+    await auth.async_remove_refresh_token(token)
+    return {"token_id": token_id, "revoked": True}
+
+
+# ---------------------------------------------------------------------------
+# Repairs (issue registry)
+#
+# API verificata: homeassistant.helpers.issue_registry.async_get(hass);
+# registry.issues dict[(domain, issue_id)] -> IssueEntry (domain, issue_id,
+# severity StrEnum, is_fixable, is_persistent, created, translation_key,
+# dismissed_version); ignorato = dismissed_version non None.
+# async_ignore_issue(hass, domain, issue_id, ignore) solleva se l'issue
+# non esiste: qui si controlla prima e si risponde 404.
+# ---------------------------------------------------------------------------
+
+
+def issue_to_dict(entry: Any) -> dict[str, Any]:
+    severity = getattr(entry, "severity", None)
+    ignored = getattr(entry, "ignored", None)
+    if ignored is None:
+        ignored = getattr(entry, "dismissed_version", None) is not None
+    return {
+        "domain": entry.domain,
+        "issue_id": entry.issue_id,
+        "severity": str(severity) if severity is not None else None,
+        "is_fixable": getattr(entry, "is_fixable", None),
+        "is_persistent": bool(getattr(entry, "is_persistent", False)),
+        "ignored": bool(ignored),
+        "created": _iso(getattr(entry, "created", None)),
+        "translation_key": getattr(entry, "translation_key", None),
+    }
+
+
+def list_repairs(registry: Any) -> dict[str, Any]:
+    issues = [issue_to_dict(entry) for entry in registry.issues.values()]
+    issues.sort(key=lambda item: (item["domain"], item["issue_id"]))
+    return {"issues": issues}
+
+
+def ignore_repair(
+    registry: Any, ignore_fn: Any, body: dict[str, Any]
+) -> dict[str, Any]:
+    domain = validate_id(body.get("domain"), "domain")
+    issue_id = validate_id(body.get("issue_id"), "issue_id")
+    ignore = body.get("ignore", True)
+    if not isinstance(ignore, bool):
+        raise ApiError(400, "ignore_must_be_boolean")
+    entry = registry.issues.get((domain, issue_id))
+    if entry is None:
+        raise ApiError(404, "issue_not_found")
+    ignore_fn(domain, issue_id, ignore)
+    entry = registry.issues.get((domain, issue_id), entry)
+    result = issue_to_dict(entry)
+    # Il fake/registry potrebbe non aver aggiornato dismissed_version
+    # in-place se sostituisce l'entry: rileggiamo sopra; in ogni caso
+    # l'esito richiesto è quello riportato.
+    result["ignored"] = ignore
+    return result

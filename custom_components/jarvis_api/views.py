@@ -1,6 +1,7 @@
 """Viste HTTP REST per Jarvis API (solo amministratori).
 
-Categorie, aree/piani e (sola lettura) webhook registrati.
+Categorie, aree/piani, webhook registrati (sola lettura), add-on
+(Supervisor), token di accesso e repairs.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import category_registry as cr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import floor_registry as fr
+from homeassistant.helpers import issue_registry as ir
 
 from . import core
 from .const import DOMAIN
@@ -265,6 +267,136 @@ class WebhooksView(_BaseView):
         return web.json_response(core.list_webhooks(hass.data.get("webhook", {})))
 
 
+
+def _supervisor_client(hass: HomeAssistant) -> Any:
+    """Client Supervisor o None se non disponibile (non HAOS/Supervised)."""
+    try:
+        from homeassistant.components.hassio import (
+            get_supervisor_client,
+            is_hassio,
+        )
+    except ImportError:
+        return None
+    try:
+        if not is_hassio(hass):
+            return None
+        return get_supervisor_client(hass)
+    except Exception:  # noqa: BLE001 - qualsiasi guasto = non disponibile
+        _LOGGER.exception("Jarvis API: client Supervisor non disponibile")
+        return None
+
+
+class AddonsView(_BaseView):
+    """GET elenco add-on installati (Supervisor)."""
+
+    url = f"/api/{DOMAIN}/addons"
+    name = f"api:{DOMAIN}:addons"
+
+    async def get(self, request: web.Request) -> web.Response:
+        try:
+            self._check_admin(request)
+            result = await core.list_addons(
+                _supervisor_client(request.app["hass"])
+            )
+        except core.ApiError as err:
+            return _error(err)
+        return web.json_response(result)
+
+
+class AddonActionView(_BaseView):
+    """POST start/stop/restart/update di un add-on per slug."""
+
+    url = f"/api/{DOMAIN}/addons/{{action}}"
+    name = f"api:{DOMAIN}:addons_action"
+
+    async def post(self, request: web.Request) -> web.Response:
+        try:
+            self._check_admin(request)
+            body = await self._json_body(request)
+            result = await core.addon_action(
+                _supervisor_client(request.app["hass"]),
+                request.match_info["action"],
+                body,
+            )
+        except core.ApiError as err:
+            return _error(err)
+        return web.json_response(result)
+
+
+class TokensView(_BaseView):
+    """GET elenco token di accesso (solo metadati, mai i segreti)."""
+
+    url = f"/api/{DOMAIN}/tokens"
+    name = f"api:{DOMAIN}:tokens"
+
+    async def get(self, request: web.Request) -> web.Response:
+        try:
+            self._check_admin(request)
+            result = await core.list_tokens(request.app["hass"].auth)
+        except core.ApiError as err:
+            return _error(err)
+        return web.json_response(result)
+
+
+class TokenRevokeView(_BaseView):
+    """POST revoca un token (mai quello della richiesta corrente)."""
+
+    url = f"/api/{DOMAIN}/tokens/revoke"
+    name = f"api:{DOMAIN}:tokens_revoke"
+
+    async def post(self, request: web.Request) -> web.Response:
+        try:
+            self._check_admin(request)
+            body = await self._json_body(request)
+            result = await core.revoke_token(
+                request.app["hass"].auth,
+                body,
+                current_token_id=request.get("hass_refresh_token_id"),
+            )
+        except core.ApiError as err:
+            return _error(err)
+        return web.json_response(result)
+
+
+class RepairsView(_BaseView):
+    """GET elenco repairs (issue registry)."""
+
+    url = f"/api/{DOMAIN}/repairs"
+    name = f"api:{DOMAIN}:repairs"
+
+    async def get(self, request: web.Request) -> web.Response:
+        try:
+            self._check_admin(request)
+        except core.ApiError as err:
+            return _error(err)
+        return web.json_response(
+            core.list_repairs(ir.async_get(request.app["hass"]))
+        )
+
+
+class RepairIgnoreView(_BaseView):
+    """POST ignora / smetti di ignorare una repair."""
+
+    url = f"/api/{DOMAIN}/repairs/ignore"
+    name = f"api:{DOMAIN}:repairs_ignore"
+
+    async def post(self, request: web.Request) -> web.Response:
+        try:
+            self._check_admin(request)
+            body = await self._json_body(request)
+            hass = request.app["hass"]
+            result = core.ignore_repair(
+                ir.async_get(hass),
+                lambda domain, issue_id, ignore: ir.async_ignore_issue(
+                    hass, domain, issue_id, ignore
+                ),
+                body,
+            )
+        except core.ApiError as err:
+            return _error(err)
+        return web.json_response(result)
+
+
 def async_register_views(hass: HomeAssistant) -> None:
     """Registra le viste una sola volta."""
     if hass.data.get(f"{DOMAIN}_views_registered"):
@@ -279,4 +411,10 @@ def async_register_views(hass: HomeAssistant) -> None:
     hass.http.register_view(FloorsView())
     hass.http.register_view(FloorUpdateView())
     hass.http.register_view(WebhooksView())
+    hass.http.register_view(AddonsView())
+    hass.http.register_view(AddonActionView())
+    hass.http.register_view(TokensView())
+    hass.http.register_view(TokenRevokeView())
+    hass.http.register_view(RepairsView())
+    hass.http.register_view(RepairIgnoreView())
     _LOGGER.debug("Jarvis API: viste REST registrate")

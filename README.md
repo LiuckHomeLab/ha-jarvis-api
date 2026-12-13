@@ -8,16 +8,20 @@ standard non le espone. **Jarvis API** colma il vuoto con pochi
 endpoint REST autenticati, così script e assistenti possono creare
 categorie e assegnarle in blocco senza cliccare una a una decine di
 automazioni. Dalla stessa API si gestiscono anche **aree e piani**
-(creazione, modifica, eliminazione) e si può leggere l'elenco dei
-**webhook registrati**, utile per la diagnostica.
+(creazione, modifica, eliminazione), si può leggere l'elenco dei
+**webhook registrati** (utile per la diagnostica), controllare e
+comandare gli **add-on** del Supervisor, elencare e revocare i
+**token di accesso** e gestire le **repairs** (elenco e ignore).
 
 > **English summary** — Jarvis API exposes Home Assistant categories
 > (automation/script/scene/helpers scopes) over authenticated,
 > admin-only REST endpoints: list, create (idempotent by name),
 > bulk-assign, clear, delete, and an entity→category map for
 > verification. It also manages areas and floors (create, update,
-> delete) and lists registered webhooks (read-only, for diagnostics).
-> No entities, no panel: just the API.
+> delete), lists registered webhooks (read-only, for diagnostics),
+> lists and controls Supervisor add-ons, lists and revokes access
+> tokens (metadata only, never the secrets), and lists/ignores
+> repairs. No entities, no panel: just the API.
 
 ## Endpoint
 
@@ -41,6 +45,15 @@ agli altri utenti rispondono `403`.
 | `POST` | `/api/jarvis_api/floors/update` | Aggiorna un piano |
 | `DELETE` | `/api/jarvis_api/floors` | Elimina un piano (le aree restano, sganciate) |
 | `GET` | `/api/jarvis_api/webhooks` | Webhook registrati (sola lettura, diagnostica) |
+| `GET` | `/api/jarvis_api/addons` | Add-on installati (Supervisor; `501` se assente) |
+| `POST` | `/api/jarvis_api/addons/start` | Avvia un add-on (`{"slug": ...}`) |
+| `POST` | `/api/jarvis_api/addons/stop` | Ferma un add-on |
+| `POST` | `/api/jarvis_api/addons/restart` | Riavvia un add-on |
+| `POST` | `/api/jarvis_api/addons/update` | Aggiorna un add-on |
+| `GET` | `/api/jarvis_api/tokens` | Token di accesso (solo metadati, mai i segreti) |
+| `POST` | `/api/jarvis_api/tokens/revoke` | Revoca un token (mai quello corrente) |
+| `GET` | `/api/jarvis_api/repairs` | Repairs (issue registry) |
+| `POST` | `/api/jarvis_api/repairs/ignore` | Ignora / smetti di ignorare una repair |
 
 Gli scope usati dall'interfaccia sono `automation`, `script`, `scene` e
 `helpers`; l'API accetta qualsiasi stringa non vuota, come il registry
@@ -143,6 +156,25 @@ Copia la cartella `custom_components/jarvis_api` nella cartella
 `custom_components` della tua configurazione, riavvia Home Assistant e
 aggiungi l'integrazione come sopra.
 
+
+# Add-on: elenco e riavvio (solo installazioni con Supervisor)
+curl -s "$HA/api/jarvis_api/addons" -H "Authorization: Bearer $TOKEN"
+curl -s -X POST "$HA/api/jarvis_api/addons/restart" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"slug": "core_mosquitto"}'
+
+# Token di accesso: elenco (metadati) e revoca
+curl -s "$HA/api/jarvis_api/tokens" -H "Authorization: Bearer $TOKEN"
+curl -s -X POST "$HA/api/jarvis_api/tokens/revoke" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"token_id": "<id>"}'
+
+# Repairs: elenco e ignore
+curl -s "$HA/api/jarvis_api/repairs" -H "Authorization: Bearer $TOKEN"
+curl -s -X POST "$HA/api/jarvis_api/repairs/ignore" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"domain": "hassio", "issue_id": "...", "ignore": true}'
+
 ## Sicurezza
 
 Gli endpoint possono riorganizzare automazioni, script, scene,
@@ -157,3 +189,11 @@ così puoi revocarlo senza conseguenze.
 - Rimuovendo l'integrazione, gli endpoint restano registrati fino al
   riavvio di Home Assistant (limite di aiohttp), ma senza config entry
   attiva non dovrebbero essere usati.
+
+> ⚠️ **Token e add-on**: l'elenco token espone solo metadati (mai i
+> segreti), ma revocare un token scollega subito il client che lo usa;
+> il token della richiesta corrente non può essere revocato da questa
+> API. I comandi add-on agiscono sul Supervisor: fermare o aggiornare
+> un add-on può interrompere servizi reali (broker MQTT, accesso
+> remoto, Matter Server). Entrambi gli endpoint sono solo-admin, come
+> tutta Jarvis API: proteggi il token amministratore di conseguenza.
