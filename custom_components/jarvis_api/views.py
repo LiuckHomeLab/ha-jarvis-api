@@ -467,6 +467,8 @@ class MarketplaceView(_BaseView):
 
             handlers = hass.data.get(websocket_api.DOMAIN) or {}
             handler = handlers.get(command)
+            if isinstance(handler, (tuple, list)):
+                handler = handler[0] if handler else None
             if handler is None:
                 raise core.ApiError(501, f"command_not_available:{command}")
             msg = {"id": 1, "type": command}
