@@ -6,6 +6,8 @@ Categorie, aree/piani, webhook registrati (sola lettura), add-on
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import logging
 from typing import Any
 
@@ -401,6 +403,94 @@ class RepairIgnoreView(_BaseView):
         return web.json_response(result)
 
 
+class _WsConnection:
+    """Connessione finta per invocare un handler websocket interno."""
+
+    def __init__(self, user):
+        self.user = user
+        self.subscriptions = {}
+        self.result = None
+        self.error = None
+        self._done = asyncio.Event()
+
+    def send_result(self, msg_id, result=None):
+        self.result = result
+        self._done.set()
+
+    def send_error(self, msg_id, code, message):
+        self.error = {"code": code, "message": message}
+        self._done.set()
+
+    def send_message(self, message):
+        if isinstance(message, dict) and message.get("type") == "result":
+            if message.get("success"):
+                self.result = message.get("result")
+            else:
+                self.error = message.get("error")
+            self._done.set()
+
+    async def wait(self, timeout=120):
+        await asyncio.wait_for(self._done.wait(), timeout)
+
+
+_MARKETPLACE_COMMANDS = {
+    "list": "marketplace/repositories/list",
+    "add": "marketplace/repositories/add",
+    "install": "marketplace/repository/install",
+    "refresh": "marketplace/repository/refresh",
+    "info": "marketplace/repository/info",
+    "uninstall": "marketplace/repository/uninstall",
+}
+
+
+class MarketplaceView(_BaseView):
+    """POST ponte verso i comandi websocket del Marketplace.
+
+    Body: {"action": "add|install|refresh|info|uninstall|list",
+           "repository": "owner/repo", "category": "integration",
+           "repository_id": ...}
+    """
+
+    url = f"/api/{DOMAIN}/marketplace"
+    name = f"api:{DOMAIN}:marketplace"
+
+    async def post(self, request: web.Request) -> web.Response:
+        try:
+            self._check_admin(request)
+            body = await self._json_body(request)
+            hass = request.app["hass"]
+            action = body.get("action")
+            command = _MARKETPLACE_COMMANDS.get(action)
+            if not command:
+                raise core.ApiError(400, "unknown_action")
+            from homeassistant.components import websocket_api
+
+            handlers = hass.data.get(websocket_api.DOMAIN) or {}
+            handler = handlers.get(command)
+            if handler is None:
+                raise core.ApiError(501, f"command_not_available:{command}")
+            msg = {"id": 1, "type": command}
+            for key in ("repository", "category", "repository_id", "version"):
+                if body.get(key) is not None:
+                    msg[key] = body[key]
+            conn = _WsConnection(request.get("hass_user"))
+            result = handler(hass, conn, msg)
+            if inspect.isawaitable(result):
+                await result
+            if conn.error is None and conn.result is None:
+                await conn.wait()
+            if conn.error is not None:
+                return web.json_response({"error": conn.error}, status=400)
+            return web.json_response({"result": conn.result})
+        except core.ApiError as err:
+            return _error(err)
+        except Exception as err:  # noqa: BLE001 - riporta l'errore vero
+            _LOGGER.exception("Jarvis API marketplace")
+            return web.json_response(
+                {"error": f"{type(err).__name__}: {err}"}, status=500
+            )
+
+
 def async_register_views(hass: HomeAssistant) -> None:
     """Registra le viste una sola volta."""
     if hass.data.get(f"{DOMAIN}_views_registered"):
@@ -421,4 +511,5 @@ def async_register_views(hass: HomeAssistant) -> None:
     hass.http.register_view(TokenRevokeView())
     hass.http.register_view(RepairsView())
     hass.http.register_view(RepairIgnoreView())
+    hass.http.register_view(MarketplaceView())
     _LOGGER.debug("Jarvis API: viste REST registrate")
