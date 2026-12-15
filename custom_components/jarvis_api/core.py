@@ -584,7 +584,9 @@ async def revoke_token(
         token = await token
     if token is None:
         raise ApiError(404, "token_not_found")
-    await auth.async_remove_refresh_token(token)
+    removed = auth.async_remove_refresh_token(token)
+    if inspect.isawaitable(removed):
+        await removed
     return {"token_id": token_id, "revoked": True}
 
 
