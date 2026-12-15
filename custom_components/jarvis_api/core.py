@@ -20,6 +20,7 @@ la chiave dello scope (il valore None non è supportato).
 
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 
@@ -578,7 +579,9 @@ async def revoke_token(
     token_id = validate_id(body.get("token_id"), "token_id")
     if current_token_id and token_id == current_token_id:
         raise ApiError(400, "cannot_revoke_current_token")
-    token = await auth.async_get_refresh_token(token_id)
+    token = auth.async_get_refresh_token(token_id)
+    if inspect.isawaitable(token):
+        token = await token
     if token is None:
         raise ApiError(404, "token_not_found")
     await auth.async_remove_refresh_token(token)
