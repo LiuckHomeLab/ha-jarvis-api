@@ -460,7 +460,7 @@ class MarketplaceView(_BaseView):
             body = await self._json_body(request)
             hass = request.app["hass"]
             action = body.get("action")
-            command = _MARKETPLACE_COMMANDS.get(action)
+            command = _MARKETPLACE_COMMANDS.get(body.get("command_action") if action == "schema" else action)
             if not command:
                 raise core.ApiError(400, "unknown_action")
             from homeassistant.components import websocket_api
@@ -471,16 +471,21 @@ class MarketplaceView(_BaseView):
                 handler = handler[0] if handler else None
             if handler is None:
                 raise core.ApiError(501, f"command_not_available:{command}")
+            if action == "schema":
+                raw = handlers.get(command)
+                return web.json_response(
+                    {"handler": str(type(raw)), "schema": str(raw[1]) if isinstance(raw, (tuple, list)) and len(raw) > 1 else None}
+                )
             msg = {"id": 1, "type": command}
-            for key in ("repository", "category", "repository_id", "version"):
-                if body.get(key) is not None:
-                    msg[key] = body[key]
+            for key, value in body.items():
+                if key != "action" and value is not None:
+                    msg[key] = value
             conn = _WsConnection(request.get("hass_user"))
             result = handler(hass, conn, msg)
             if inspect.isawaitable(result):
                 await result
             if conn.error is None and conn.result is None:
-                await conn.wait()
+                await conn.wait(timeout=30)
             if conn.error is not None:
                 return web.json_response({"error": conn.error}, status=400)
             return web.json_response({"result": conn.result})
