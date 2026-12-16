@@ -1,6 +1,9 @@
 {
   "domain": "jarvis_api",
   "name": "Jarvis API",
+  "after_dependencies": [
+    "hassio"
+  ],
   "codeowners": [
     "@LiuckHomeLab"
   ],
