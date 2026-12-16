@@ -20,3 +20,6 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
+          # Repo description/topics cannot be set with the fine-grained PAT;
+          # ignore until they are set in the GitHub UI.
+          ignore: description topics
