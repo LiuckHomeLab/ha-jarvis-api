@@ -1,0 +1,5 @@
+## v0.3.0
+
+- **Gruppo notifiche legacy configurabile da interfaccia**: nelle opzioni di Jarvis API (Impostazioni → Dispositivi e servizi → Jarvis API → Configura) si attiva un servizio `notify.<nome>` (predefinito `notify.famiglia`) scegliendo i servizi destinatari tra i `notify.*` esistenti. La chiamata viene inoltrata integrale — `message`, `title`, `target` e `data` con pulsanti azioni, `clickAction`, `channel`, `tag`, `image` — a ogni destinatario, a differenza del gruppo Helper che passa solo titolo e messaggio.
+- Serve a sostituire il gruppo `notify: platform: group` in `configuration.yaml` senza modificare le automazioni che chiamano `notify.famiglia`. Di default è **disattivato**: l'aggiornamento non interrompe nulla. Sequenza di migrazione: aggiorna e riavvia, attiva il gruppo nelle opzioni (sostituisce subito quello YAML), prova una notifica con pulsante, poi rimuovi il blocco YAML e riavvia.
+- Un destinatario irraggiungibile o inesistente non blocca gli altri; l'errore viene segnalato nella traccia. Nomi di sistema (`send_message`, `notify`, `persistent_notification`) e `mobile_app_*` non possono essere il nome del gruppo.

@@ -11,7 +11,10 @@ automazioni. Dalla stessa API si gestiscono anche **aree e piani**
 (creazione, modifica, eliminazione), si può leggere l'elenco dei
 **webhook registrati** (utile per la diagnostica), controllare e
 comandare gli **add-on** del Supervisor, elencare e revocare i
-**token di accesso** e gestire le **repairs** (elenco e ignore).
+**token di accesso** e gestire le **repairs** (elenco e ignore). Può anche
+registrare un **gruppo di notifiche legacy** configurabile da interfaccia
+(`notify.famiglia`), per togliere il gruppo `notify:` dallo YAML senza
+perdere pulsanti e opzioni Companion.
 
 > **English summary** — Jarvis API exposes Home Assistant categories
 > (automation/script/scene/helpers scopes) over authenticated,
@@ -21,7 +24,9 @@ comandare gli **add-on** del Supervisor, elencare e revocare i
 > delete), lists registered webhooks (read-only, for diagnostics),
 > lists and controls Supervisor add-ons, lists and revokes access
 > tokens (metadata only, never the secrets), and lists/ignores
-> repairs. No entities, no panel: just the API.
+> repairs. It can also register a UI-configured legacy notification
+> group (`notify.famiglia`) forwarding message/title/target/data
+> unchanged, replacing the YAML notify group. No entities, no panel.
 
 ## Endpoint
 
@@ -137,6 +142,45 @@ Note sul comportamento:
   solo-admin come gli altri, ma l'elenco va trattato come sensibile
   e non condiviso.
 
+## Gruppo notifiche `notify.famiglia` (sostituisce lo YAML)
+
+Il gruppo Helper da interfaccia (entità `notify.*` +
+`notify.send_message`) passa solo titolo e messaggio: pulsanti azioni,
+`clickAction`, `channel`, `tag`, `image` andrebbero persi. Jarvis API
+registra invece lo stesso servizio legacy del gruppo YAML e inoltra la
+chiamata **integrale** a ogni destinatario, quindi le automazioni che
+chiamano `notify.famiglia` non cambiano di una virgola.
+
+Configurazione: **Impostazioni → Dispositivi e servizi → Jarvis API →
+Configura**:
+
+1. **Attiva gruppo notifiche**: acceso.
+2. **Nome servizio**: `famiglia` (diventa `notify.famiglia`).
+3. **Servizi notify destinatari**: scegli i `notify.mobile_app_*` dei
+   telefoni (puoi anche scrivere un servizio non ancora registrato).
+4. Salva: l'integrazione si ricarica e il servizio è attivo subito,
+   senza riavvio. Di default è **disattivato**: finché non lo attivi,
+   il gruppo YAML continua a funzionare indisturbato.
+
+Migrazione dallo YAML, in ordine:
+
+1. Aggiorna Jarvis API e riavvia (gruppo ancora disattivato: nessuna
+   interruzione).
+2. Attiva il gruppo nelle opzioni come sopra. Da quel momento il
+   nostro `notify.famiglia` sostituisce quello YAML (stesso
+   comportamento, `data` intatto).
+3. Prova una notifica con pulsante (es. casa vuota / basculante) su
+   entrambi i telefoni.
+4. Rimuovi il blocco `notify: - platform: group ...` da
+   `configuration.yaml` e riavvia Home Assistant: resta solo il
+   servizio di Jarvis API, configurato da interfaccia.
+
+⚠️ Se disattivi il gruppo **prima** di togliere lo YAML, il servizio
+sparisce fino al riavvio (l'handler YAML sostituito non torna da
+solo). Un destinatario irraggiungibile non blocca gli altri: l'errore
+viene comunque segnalato nella traccia dell'automazione.
+
+
 ## Installazione
 
 ### Marketplace / HACS (repository personalizzato)
@@ -185,7 +229,8 @@ così puoi revocarlo senza conseguenze.
 
 ## Limiti noti
 
-- Nessuna entità e nessun pannello: è solo un'API.
+- Nessuna entità e nessun pannello: API REST più, se attivato, il
+  servizio gruppo notifiche `notify.<nome>`.
 - Rimuovendo l'integrazione, gli endpoint restano registrati fino al
   riavvio di Home Assistant (limite di aiohttp), ma senza config entry
   attiva non dovrebbero essere usati.

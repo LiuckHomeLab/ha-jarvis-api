@@ -9,5 +9,27 @@
     "abort": {
       "single_instance_allowed": "È consentita una sola istanza."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Gruppo notifiche",
+        "description": "Registra un servizio gruppo notifiche legacy (notify.<nome>) che inoltra messaggio, titolo, target e data (pulsanti azioni, clickAction, channel, tag, image) senza modifiche a ogni servizio destinatario. Serve a sostituire il gruppo notify in YAML: attivalo qui, provalo, poi rimuovi il blocco YAML e riavvia. Finché il gruppo YAML esiste, questo servizio lo sostituisce subito; disattivando il gruppo prima di togliere lo YAML, il servizio sparisce fino al riavvio.",
+        "data": {
+          "notify_group_enabled": "Attiva gruppo notifiche",
+          "notify_group_name": "Nome servizio (notify.<nome>)",
+          "notify_group_services": "Servizi notify destinatari"
+        },
+        "data_description": {
+          "notify_group_name": "Lettere minuscole, cifre e underscore. Predefinito: famiglia.",
+          "notify_group_services": "Scegli i servizi notify.* esistenti, es. notify.mobile_app_<telefono>. Puoi anche scrivere un servizio non ancora registrato."
+        }
+      }
+    },
+    "error": {
+      "notify_group_name_invalid": "Nome servizio non valido: lettere minuscole, cifre e underscore; nomi di sistema e mobile_app_* non ammessi.",
+      "notify_group_targets_invalid": "Destinatario non valido: scegli servizi notify.* diversi dal gruppo stesso.",
+      "notify_group_no_targets": "Attiva il gruppo solo con almeno un servizio destinatario."
+    }
   }
 }

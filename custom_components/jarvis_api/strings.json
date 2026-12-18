@@ -9,5 +9,27 @@
     "abort": {
       "single_instance_allowed": "Only a single instance is allowed."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Notification group",
+        "description": "Registers a legacy notify group service (notify.<name>) forwarding message, title, target and data (action buttons, clickAction, channel, tag, image) unchanged to each recipient service. Use it to replace the YAML notify group: enable it here, test it, then remove the YAML block and restart. While the YAML group still exists, this service replaces it immediately; disabling the group before removing the YAML makes the service disappear until restart.",
+        "data": {
+          "notify_group_enabled": "Enable notification group",
+          "notify_group_name": "Service name (notify.<name>)",
+          "notify_group_services": "Recipient notify services"
+        },
+        "data_description": {
+          "notify_group_name": "Lowercase letters, digits and underscores. Default: famiglia.",
+          "notify_group_services": "Pick existing notify.* services, e.g. notify.mobile_app_<phone>. You can also type a service that is not registered yet."
+        }
+      }
+    },
+    "error": {
+      "notify_group_name_invalid": "Invalid service name: use lowercase letters, digits and underscores; system names and mobile_app_* are not allowed.",
+      "notify_group_targets_invalid": "Invalid recipient: pick notify.* services other than the group itself.",
+      "notify_group_no_targets": "Enable the group only with at least one recipient service."
+    }
   }
 }
