@@ -1,7 +1,7 @@
 """Costanti per Jarvis API."""
 
 DOMAIN = "jarvis_api"
-VERSION = "0.3.0"
+VERSION = "0.3.2"
 
 # Scope noti usati dall'interfaccia di Home Assistant. L'API accetta
 # comunque qualsiasi stringa non vuota, come fa il registry interno.

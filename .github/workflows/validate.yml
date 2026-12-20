@@ -23,3 +23,10 @@ jobs:
           # Repo description/topics cannot be set with the fine-grained PAT;
           # ignore until they are set in the GitHub UI.
           ignore: description topics
+
+  card-versions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versioni card/pannello allineate
+        run: python3 scripts/check_card_versions.py
