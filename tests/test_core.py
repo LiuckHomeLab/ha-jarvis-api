@@ -780,6 +780,21 @@ def test_ignore_repair():
     )
 
 
+def test_lovelace_message():
+    assert core.lovelace_message({"action": "list"})["type"] == "lovelace/dashboards/list"
+    assert core.lovelace_message({"action": "get", "url_path": "consumi"})["url_path"] == "consumi"
+    msg = core.lovelace_message({"action": "save", "url_path": "consumi", "config": {"views": []}})
+    assert msg["type"] == "lovelace/config/save"
+    for body in ({"action": "delete"}, {"action": "save", "config": []},
+                 {"action": "get", "url_path": 3}):
+        try:
+            core.lovelace_message(body)
+        except core.ApiError:
+            pass
+        else:
+            raise AssertionError(body)
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)
@@ -790,3 +805,4 @@ if __name__ == "__main__":
         fn()
         print(f"OK {name}")
     print(f"{len(tests)}/{len(tests)} test superati")
+

@@ -644,3 +644,32 @@ def ignore_repair(
     # l'esito richiesto è quello riportato.
     result["ignored"] = ignore
     return result
+
+
+LOVELACE_COMMANDS = {
+    "list": "lovelace/dashboards/list",
+    "get": "lovelace/config",
+    "save": "lovelace/config/save",
+}
+
+
+def lovelace_message(body: dict[str, Any]) -> dict[str, Any]:
+    """Valida body lovelace e costruisce il messaggio websocket interno."""
+    action = body.get("action")
+    command = LOVELACE_COMMANDS.get(action)
+    if not command:
+        raise ApiError(400, "unknown_action")
+    msg: dict[str, Any] = {"id": 1, "type": command}
+    if action in ("get", "save"):
+        url_path = body.get("url_path")
+        if url_path is not None and not isinstance(url_path, str):
+            raise ApiError(400, "url_path_must_be_string")
+        msg["url_path"] = url_path
+    if action == "get":
+        msg["force"] = bool(body.get("force", False))
+    if action == "save":
+        config = body.get("config")
+        if not isinstance(config, dict):
+            raise ApiError(400, "config_object_required")
+        msg["config"] = config
+    return msg

@@ -498,6 +498,50 @@ class MarketplaceView(_BaseView):
             )
 
 
+class LovelaceView(_BaseView):
+    """POST ponte plance: list/get/save via handler websocket interni.
+
+    Body: {"action": "list"} |
+          {"action": "get", "url_path": "consumi"} |
+          {"action": "save", "url_path": "consumi", "config": {...}}
+    Solo amministratori (controllo in _BaseView).
+    """
+
+    url = f"/api/{DOMAIN}/lovelace"
+    name = f"api:{DOMAIN}:lovelace"
+
+    async def post(self, request: web.Request) -> web.Response:
+        try:
+            self._check_admin(request)
+            body = await self._json_body(request)
+            msg = core.lovelace_message(body)
+            hass = request.app["hass"]
+            from homeassistant.components import websocket_api
+
+            handlers = hass.data.get(websocket_api.DOMAIN) or {}
+            handler = handlers.get(msg["type"])
+            if isinstance(handler, (tuple, list)):
+                handler = handler[0] if handler else None
+            if handler is None:
+                raise core.ApiError(501, f"command_not_available:{msg['type']}")
+            conn = _WsConnection(request.get("hass_user"))
+            result = handler(hass, conn, msg)
+            if inspect.isawaitable(result):
+                await result
+            if conn.error is None and conn.result is None:
+                await conn.wait(timeout=30)
+            if conn.error is not None:
+                return web.json_response({"error": conn.error}, status=400)
+            return web.json_response({"result": conn.result})
+        except core.ApiError as err:
+            return _error(err)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.exception("Jarvis API lovelace")
+            return web.json_response(
+                {"error": f"{type(err).__name__}: {err}"}, status=500
+            )
+
+
 def async_register_views(hass: HomeAssistant) -> None:
     """Registra le viste una sola volta."""
     if hass.data.get(f"{DOMAIN}_views_registered"):
@@ -519,4 +563,5 @@ def async_register_views(hass: HomeAssistant) -> None:
     hass.http.register_view(RepairsView())
     hass.http.register_view(RepairIgnoreView())
     hass.http.register_view(MarketplaceView())
+    hass.http.register_view(LovelaceView())
     _LOGGER.debug("Jarvis API: viste REST registrate")
