@@ -795,6 +795,30 @@ def test_lovelace_message():
             raise AssertionError(body)
 
 
+def test_jsonable_fragment():
+    import datetime
+    import json
+
+    class Fragment(dict):
+        pass
+
+    class Include:
+        def __init__(self):
+            self.path = "cards.yaml"
+            self._hidden = "x"
+
+    cfg = {"views": [Fragment(title="Consumi", cards=[
+        {"type": "custom:x", "when": datetime.date(2026, 12, 31),
+         "tags": {"a"}, "pair": (1, 2), 3: Include()}])]}
+    out = core.jsonable(cfg)
+    json.dumps(out)  # non deve sollevare TypeError
+    assert out["views"][0]["title"] == "Consumi"
+    card = out["views"][0]["cards"][0]
+    assert card["when"] == "2026-12-31"
+    assert card["tags"] == ["a"] and card["pair"] == [1, 2]
+    assert card["3"] == {"path": "cards.yaml"}
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

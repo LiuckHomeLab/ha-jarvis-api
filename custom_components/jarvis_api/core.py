@@ -20,7 +20,9 @@ la chiave dello scope (il valore None non è supportato).
 
 from __future__ import annotations
 
+import datetime
 import inspect
+from collections.abc import Mapping
 from typing import Any
 
 
@@ -673,3 +675,31 @@ def lovelace_message(body: dict[str, Any]) -> dict[str, Any]:
             raise ApiError(400, "config_object_required")
         msg["config"] = config
     return msg
+
+
+def jsonable(value: Any) -> Any:
+    """Rende JSON-serializzabile un risultato websocket interno.
+
+    Le plance YAML possono contenere oggetti Fragment/include e altri
+    tipi YAML (date, set, tuple, chiavi non stringa): web.json_response
+    li rifiuta con TypeError. Qui si converte ricorsivamente in
+    dict/list/str/numeri/bool/None, senza toccare il percorso save
+    (la config in ingresso resta quella ricevuta dal client).
+    """
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, Mapping):
+        return {str(key): jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [jsonable(item) for item in value]
+    if isinstance(value, (datetime.datetime, datetime.date, datetime.time)):
+        return value.isoformat()
+    # Fragment/include e oggetti YAML con contenuto mappabile.
+    for attr in ("__dict__", "_asdict"):
+        data = getattr(value, attr, None)
+        if callable(data):
+            data = data()
+        if isinstance(data, Mapping) and data:
+            return {str(key): jsonable(item) for key, item in data.items()
+                    if not str(key).startswith("_")}
+    return str(value)

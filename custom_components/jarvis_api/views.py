@@ -487,8 +487,8 @@ class MarketplaceView(_BaseView):
             if conn.error is None and conn.result is None:
                 await conn.wait(timeout=30)
             if conn.error is not None:
-                return web.json_response({"error": conn.error}, status=400)
-            return web.json_response({"result": conn.result})
+                return web.json_response({"error": core.jsonable(conn.error)}, status=400)
+            return web.json_response({"result": core.jsonable(conn.result)})
         except core.ApiError as err:
             return _error(err)
         except Exception as err:  # noqa: BLE001 - riporta l'errore vero
@@ -531,8 +531,8 @@ class LovelaceView(_BaseView):
             if conn.error is None and conn.result is None:
                 await conn.wait(timeout=30)
             if conn.error is not None:
-                return web.json_response({"error": conn.error}, status=400)
-            return web.json_response({"result": conn.result})
+                return web.json_response({"error": core.jsonable(conn.error)}, status=400)
+            return web.json_response({"result": core.jsonable(conn.result)})
         except core.ApiError as err:
             return _error(err)
         except Exception as err:  # noqa: BLE001
