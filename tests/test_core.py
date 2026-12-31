@@ -819,6 +819,24 @@ def test_jsonable_fragment():
     assert card["3"] == {"path": "cards.yaml"}
 
 
+def test_jsonable_meteorjson_fragment_raw():
+    import json
+
+    class Fragment:  # simulato: JSON grezzo in raw bytes, non Mapping
+        def __init__(self, raw):
+            self.raw = raw
+
+    cfg = {"views": [Fragment(b'{"title":"Consumi","cards":'
+                              b'[{"type":"custom:indici-energia-card"}]}')],
+           "n": Fragment(b"42")}
+    out = core.jsonable(cfg)
+    json.dumps(out)
+    assert out["views"][0]["title"] == "Consumi"
+    assert out["views"][0]["cards"][0]["type"] == "custom:indici-energia-card"
+    assert out["n"] == 42
+    assert "Fragment object" not in json.dumps(out)
+
+
 if __name__ == "__main__":
     tests = [
         (name, fn)

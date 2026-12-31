@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import datetime
 import inspect
+import json as _json
 from collections.abc import Mapping
 from typing import Any
 
@@ -694,6 +695,29 @@ def jsonable(value: Any) -> Any:
         return [jsonable(item) for item in value]
     if isinstance(value, (datetime.datetime, datetime.date, datetime.time)):
         return value.isoformat()
+    # meteorjson/orjson Fragment: JSON grezzo incapsulato, nessun
+    # accessor pubblico (ne Mapping ne __bytes__). Si estrae il JSON
+    # reale: attributo raw se presente, altrimenti dumps della
+    # libreria che lo incorpora come JSON, poi decode stdlib.
+    if type(value).__name__ == "Fragment":
+        for attr in ("raw", "data", "fragment", "_raw", "_data"):
+            raw = getattr(value, attr, None)
+            if isinstance(raw, (bytes, bytearray, str)) and raw:
+                try:
+                    return jsonable(_json.loads(raw))
+                except (ValueError, TypeError):
+                    pass
+        for module_name in ("meteorjson", "orjson"):
+            try:
+                module = __import__(module_name)
+                return jsonable(_json.loads(module.dumps(value)))
+            except Exception:
+                continue
+    if isinstance(value, (bytes, bytearray)):
+        try:
+            return jsonable(_json.loads(bytes(value)))
+        except (ValueError, TypeError):
+            return bytes(value).decode("utf-8", "replace")
     # Fragment/include e oggetti YAML con contenuto mappabile.
     for attr in ("__dict__", "_asdict"):
         data = getattr(value, attr, None)
