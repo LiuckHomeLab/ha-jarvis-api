@@ -545,7 +545,7 @@ class LovelaceView(_BaseView):
 class BillyParserView(_BaseView):
     """POST ponte parser Billy: comandi websocket allowlist in core.
 
-    Body: {"action": "list|imports|save_custom|approve|reject|retry", ...}
+    Body: {"action": "list|imports|save_custom|approve|reject|retry|expenses|add_expense", ...}
     Solo amministratori (controllo in _BaseView). Serve a Jarvis per
     applicare correzioni parser e riprovare import senza accesso
     websocket diretto; nessun comando arbitrario è esposto.

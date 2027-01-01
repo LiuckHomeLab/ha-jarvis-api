@@ -59,7 +59,7 @@ agli altri utenti rispondono `403`.
 | `POST` | `/api/jarvis_api/tokens/revoke` | Revoca un token (mai quello corrente) |
 | `GET` | `/api/jarvis_api/repairs` | Repairs (issue registry) |
 | `POST` | `/api/jarvis_api/repairs/ignore` | Ignora / smetti di ignorare una repair |
-| `POST` | `/api/jarvis_api/billy_parser` | Ponte parser Billy in allowlist (`list`, `imports`, `save_custom`, `approve`, `reject`, `retry`) |
+| `POST` | `/api/jarvis_api/billy_parser` | Ponte parser Billy in allowlist (`list`, `imports`, `save_custom`, `approve`, `reject`, `retry`, `expenses`, `add_expense`) |
 
 Gli scope usati dall'interfaccia sono `automation`, `script`, `scene` e
 `helpers`; l'API accetta qualsiasi stringa non vuota, come il registry

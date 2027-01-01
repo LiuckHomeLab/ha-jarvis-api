@@ -685,6 +685,8 @@ BILLY_PARSER_COMMANDS = {
     "approve": "bill_tracker/parser/import/approve",
     "reject": "bill_tracker/parser/import/reject",
     "retry": "bill_tracker/parser/import/retry",
+    "expenses": "bill_tracker/list",
+    "add_expense": "bill_tracker/add",
 }
 
 _BILLY_SAVE_FIELDS = {
@@ -735,6 +737,33 @@ def billy_parser_message(body: dict[str, Any]) -> dict[str, Any]:
             raise ApiError(400, "content_and_category_id_required")
         if len(msg["content"]) > 200_000:
             raise ApiError(400, "content_too_large")
+    elif action == "expenses":
+        msg["forecast_months"] = 0
+    elif action == "add_expense":
+        fields = {
+            "year": int, "month": int, "amount": (int, float),
+            "category_id": str, "note": str, "paid": bool,
+            "payment_date": str, "due_date": str, "provider": str,
+            "period_start_date": str, "period_end_date": str,
+            "exclude_from_estimates": bool,
+        }
+        for field, kind in fields.items():
+            value = body.get(field)
+            if value is None:
+                continue
+            if isinstance(value, bool) and kind is not bool:
+                raise ApiError(400, f"invalid_{field}")
+            if not isinstance(value, kind):
+                raise ApiError(400, f"invalid_{field}")
+            if kind is str and not value.strip():
+                raise ApiError(400, f"invalid_{field}")
+            msg[field] = value.strip() if isinstance(value, str) else value
+        if not {"year", "month", "amount", "category_id"} <= msg.keys():
+            raise ApiError(400, "year_month_amount_category_id_required")
+        if not 2000 <= msg["year"] <= 2100 or not 1 <= msg["month"] <= 12:
+            raise ApiError(400, "invalid_period")
+        if not 0 <= float(msg["amount"]) <= 1_000_000:
+            raise ApiError(400, "invalid_amount")
     elif action in ("approve", "reject", "retry"):
         import_id = body.get("import_id")
         if not isinstance(import_id, str) or not import_id.strip():
