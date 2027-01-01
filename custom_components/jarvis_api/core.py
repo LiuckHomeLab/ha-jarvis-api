@@ -678,6 +678,71 @@ def lovelace_message(body: dict[str, Any]) -> dict[str, Any]:
     return msg
 
 
+BILLY_PARSER_COMMANDS = {
+    "list": "bill_tracker/parser/list",
+    "imports": "bill_tracker/parser/imports",
+    "save_custom": "bill_tracker/parser/custom/save",
+    "approve": "bill_tracker/parser/import/approve",
+    "reject": "bill_tracker/parser/import/reject",
+    "retry": "bill_tracker/parser/import/retry",
+}
+
+_BILLY_SAVE_FIELDS = {
+    "content": str,
+    "category_id": str,
+    "expected_parser_id": str,
+    "enabled": bool,
+    "auto_import": bool,
+    "autopay": bool,
+    "autopay_joint": bool,
+    "autopay_scheduled": bool,
+    "autopay_payment_date": str,
+    "default_payer_id": str,
+    "default_split": list,
+}
+
+
+def billy_parser_message(body: dict[str, Any]) -> dict[str, Any]:
+    """Valida body Billy e costruisce il messaggio websocket interno.
+
+    Allowlist stretta: solo gestione parser/import di Billy, nessun
+    comando websocket arbitrario. I campi extra vengono scartati.
+    """
+    action = body.get("action")
+    command = BILLY_PARSER_COMMANDS.get(action)
+    if not command:
+        raise ApiError(400, "unknown_action")
+    msg: dict[str, Any] = {"id": 1, "type": command}
+    if action == "imports":
+        status = body.get("status")
+        if status is not None and status not in ("pending", "imported", "rejected", "error"):
+            raise ApiError(400, "invalid_status")
+        if status is not None:
+            msg["status"] = status
+        limit = body.get("limit", 100)
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 500:
+            raise ApiError(400, "invalid_limit")
+        msg["limit"] = limit
+    elif action == "save_custom":
+        for field, kind in _BILLY_SAVE_FIELDS.items():
+            value = body.get(field)
+            if value is None:
+                continue
+            if not isinstance(value, kind) or (kind is str and not value.strip()):
+                raise ApiError(400, f"invalid_{field}")
+            msg[field] = value
+        if "content" not in msg or "category_id" not in msg:
+            raise ApiError(400, "content_and_category_id_required")
+        if len(msg["content"]) > 200_000:
+            raise ApiError(400, "content_too_large")
+    elif action in ("approve", "reject", "retry"):
+        import_id = body.get("import_id")
+        if not isinstance(import_id, str) or not import_id.strip():
+            raise ApiError(400, "import_id_required")
+        msg["import_id"] = import_id.strip()
+    return msg
+
+
 def jsonable(value: Any) -> Any:
     """Rende JSON-serializzabile un risultato websocket interno.
 

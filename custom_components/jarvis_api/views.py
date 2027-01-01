@@ -542,6 +542,50 @@ class LovelaceView(_BaseView):
             )
 
 
+class BillyParserView(_BaseView):
+    """POST ponte parser Billy: comandi websocket allowlist in core.
+
+    Body: {"action": "list|imports|save_custom|approve|reject|retry", ...}
+    Solo amministratori (controllo in _BaseView). Serve a Jarvis per
+    applicare correzioni parser e riprovare import senza accesso
+    websocket diretto; nessun comando arbitrario è esposto.
+    """
+
+    url = f"/api/{DOMAIN}/billy_parser"
+    name = f"api:{DOMAIN}:billy_parser"
+
+    async def post(self, request: web.Request) -> web.Response:
+        try:
+            self._check_admin(request)
+            body = await self._json_body(request)
+            msg = core.billy_parser_message(body)
+            hass = request.app["hass"]
+            from homeassistant.components import websocket_api
+
+            handlers = hass.data.get(websocket_api.DOMAIN) or {}
+            handler = handlers.get(msg["type"])
+            if isinstance(handler, (tuple, list)):
+                handler = handler[0] if handler else None
+            if handler is None:
+                raise core.ApiError(501, f"command_not_available:{msg['type']}")
+            conn = _WsConnection(request.get("hass_user"))
+            result = handler(hass, conn, msg)
+            if inspect.isawaitable(result):
+                await result
+            if conn.error is None and conn.result is None:
+                await conn.wait(timeout=120)
+            if conn.error is not None:
+                return web.json_response({"error": core.jsonable(conn.error)}, status=400)
+            return web.json_response({"result": core.jsonable(conn.result)})
+        except core.ApiError as err:
+            return _error(err)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.exception("Jarvis API billy_parser")
+            return web.json_response(
+                {"error": f"{type(err).__name__}: {err}"}, status=500
+            )
+
+
 def async_register_views(hass: HomeAssistant) -> None:
     """Registra le viste una sola volta."""
     if hass.data.get(f"{DOMAIN}_views_registered"):
@@ -564,4 +608,5 @@ def async_register_views(hass: HomeAssistant) -> None:
     hass.http.register_view(RepairIgnoreView())
     hass.http.register_view(MarketplaceView())
     hass.http.register_view(LovelaceView())
+    hass.http.register_view(BillyParserView())
     _LOGGER.debug("Jarvis API: viste REST registrate")
